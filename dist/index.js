@@ -5320,11 +5320,13 @@ const TRANSIENT_PATTERN = /HTTP 5\d\d|Bad Gateway|Service Unavailable|Gateway Ti
  * @returns The marker, or undefined for a failure a rerun would repeat.
  */
 function ClassifyFailure(message) {
-    if (LICENSE_EXHAUSTED_PATTERN.test(message)) {
+    // only classify the final failure, not an earlier CLI error appended as context after a fallback
+    const primary = message.split('\nBefore the fallback:')[0] ?? message;
+    if (LICENSE_EXHAUSTED_PATTERN.test(primary)) {
         return exports.LICENSE_EXHAUSTED_MARKER;
     }
     // Node reports a download cut off mid-stream with a bare "aborted"
-    if (TRANSIENT_PATTERN.test(message) || /^(Error: )?aborted$/.test(message.trim())) {
+    if (TRANSIENT_PATTERN.test(primary) || /^(Error: )?aborted$/.test(primary.trim())) {
         return exports.TRANSIENT_FAILURE_MARKER;
     }
     return undefined;
@@ -6635,6 +6637,8 @@ async function ActivateLicense(options) {
     logger.CI_setOutput('license-source', 'account');
     let cliError;
     let inconsistent = false;
+    let unreleasedLease = false;
+    let releaseError;
     try {
         const result = await activateWithUnityCli(options);
         if (result.activated) {
@@ -6643,9 +6647,17 @@ async function ActivateLicense(options) {
         }
         cliError = result.reason;
         inconsistent = result.inconsistent === true;
+        unreleasedLease = result.unreleasedLease === true;
+        releaseError = result.releaseError;
     }
     catch (error) {
         cliError = error;
+    }
+    if (unreleasedLease) {
+        const releaseMessage = releaseError instanceof Error ? releaseError.message : String(releaseError);
+        const detail = `${cliError}\nCould not release the leftover lease, so skipping fallback activation to avoid occupying a second seat: ${releaseMessage}`;
+        logger.annotate(logging_1.LogLevel.WARN, `Unity CLI reported a successful activation without an active license.\n${detail}`, undefined, undefined, undefined, undefined, undefined, 'unity-cli-inconsistent-activation');
+        throw new Error(detail, { cause: releaseError });
     }
     if (inconsistent) {
         logger.annotate(logging_1.LogLevel.WARN, `Unity CLI reported a successful activation without an active license, falling back to the Unity Licensing Client.\n${cliError}`, undefined, undefined, undefined, undefined, undefined, 'unity-cli-inconsistent-activation');
@@ -6896,6 +6908,7 @@ async function activateWithUnityCli(options) {
             logging_1.Logger.instance.CI_mask(leftover);
         }
         let released = 'no';
+        let releaseError;
         if (options.licenseType === LicenseType.personal && IsSharedRunnerIdentity()) {
             // same safeguard as ReturnLicense: a return here would revoke the license for every job and repo on this identity
             released = 'skipped on a shared runner identity';
@@ -6906,12 +6919,15 @@ async function activateWithUnityCli(options) {
                 released = 'yes';
             }
             catch (error) {
+                releaseError = error;
                 logging_1.Logger.instance.warn(`Could not release the lease left by the inconsistent activation.\n${error}`);
             }
         }
         return {
             activated: false,
             inconsistent: true,
+            unreleasedLease: Boolean(leftover && releaseError !== undefined),
+            releaseError,
             reason: `unity license activate exited ${exitCode} and reported success, but unity license status reports no active license` +
                 ` (token in response: ${leftover ? 'yes' : 'no'}, lease released: ${released})`,
         };
@@ -63492,6 +63508,13 @@ const nameChar11 =
 //   supplementary code points rather than lone surrogates (which are illegal XML).
 // ---------------------------------------------------------------------------
 
+// XML whitespace production S ::= (#x20 | #x9 | #xD | #xA)+ (same in 1.0 and 1.1).
+// Deliberately NOT JS `\s`: `\s` also matches U+1680 and U+FEFF, which are valid
+// NameChars, so `[NameChar]+(?:\s+[NameChar]+)*` has overlapping quantifiers and
+// backtracks exponentially on a failing match (ReDoS). The separator class must
+// stay disjoint from the NameChar class.
+const XML_WS = '\\x20\\x09\\x0D\\x0A';
+
 const buildRegexes = (startChar, char, flags = '') => {
   const ncStart = startChar.replace(':', '');
   const ncChar = char.replace(':', '');
@@ -63502,7 +63525,7 @@ const buildRegexes = (startChar, char, flags = '') => {
     ncName: new RegExp(`^${ncNamePat}$`, flags),
     qName: new RegExp(`^${ncNamePat}(?::${ncNamePat})?$`, flags),
     nmToken: new RegExp(`^[${char}]+$`, flags),
-    nmTokens: new RegExp(`^[${char}]+(?:\\s+[${char}]+)*$`, flags),
+    nmTokens: new RegExp(`^[${char}]+(?:[${XML_WS}]+[${char}]+)*$`, flags),
   };
 };
 
@@ -63553,7 +63576,7 @@ const getRegexes = (xmlVersion = '1.0', asciiOnly = false) => {
  *   asciiOnly: skip unicode-aware matching, ASCII names only (default false).
  */
 const src_name = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
-  getRegexes(xmlVersion, asciiOnly).name.test(str);
+  typeof str === 'string' && getRegexes(xmlVersion, asciiOnly).name.test(str);
 
 /**
  * Returns true if the string is a valid NCName (Non-Colonized Name).
@@ -63564,7 +63587,7 @@ const src_name = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
  *   asciiOnly: skip unicode-aware matching, ASCII names only (default false).
  */
 const ncName = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
-  getRegexes(xmlVersion, asciiOnly).ncName.test(str);
+  typeof str === 'string' && getRegexes(xmlVersion, asciiOnly).ncName.test(str);
 
 /**
  * Returns true if the string is a valid QName (Qualified Name).
@@ -63575,7 +63598,7 @@ const ncName = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
  *   asciiOnly: skip unicode-aware matching, ASCII names only (default false).
  */
 const qName = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
-  getRegexes(xmlVersion, asciiOnly).qName.test(str);
+  typeof str === 'string' && getRegexes(xmlVersion, asciiOnly).qName.test(str);
 
 /**
  * Returns true if the string is a valid NMToken.
@@ -63586,7 +63609,7 @@ const qName = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
  *   asciiOnly: skip unicode-aware matching, ASCII names only (default false).
  */
 const nmToken = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
-  getRegexes(xmlVersion, asciiOnly).nmToken.test(str);
+  typeof str === 'string' && getRegexes(xmlVersion, asciiOnly).nmToken.test(str);
 
 /**
  * Returns true if the string is a valid NMTokens value.
@@ -63597,7 +63620,7 @@ const nmToken = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
  *   asciiOnly: skip unicode-aware matching, ASCII names only (default false).
  */
 const nmTokens = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
-  getRegexes(xmlVersion, asciiOnly).nmTokens.test(str);
+  typeof str === 'string' && getRegexes(xmlVersion, asciiOnly).nmTokens.test(str);
 
 // ---------------------------------------------------------------------------
 // Memoized validator factory
@@ -63625,6 +63648,9 @@ const nmTokens = (str, { xmlVersion = '1.0', asciiOnly = false } = {}) =>
 
 const PRODUCTIONS = ['name', 'ncName', 'qName', 'nmToken', 'nmTokens'];
 
+// Real tag/attribute vocabularies are short. validate but dont cache
+const MAX_CACHED_LENGTH = 256;
+
 /**
  * Returns a memoized boolean validator function for a single production,
  * with opts fixed at creation time.
@@ -63647,11 +63673,13 @@ const createValidator = (production, { xmlVersion = '1.0', asciiOnly = false, ma
   let cache = new Map();
 
   const validator = (str) => {
+    if (typeof str !== 'string') return false; // never becomes a cache key
+
     const cached = cache.get(str);
     if (cached !== undefined) return cached;
 
     const result = regex.test(str);
-    if (cache.size < maxCacheSize) cache.set(str, result);
+    if (cache.size < maxCacheSize && str.length <= MAX_CACHED_LENGTH) cache.set(str, result);
     return result;
   };
 
@@ -63677,6 +63705,10 @@ const validate = (str, production, { xmlVersion = '1.0', asciiOnly = false } = {
     throw new TypeError(
       `Unknown production "${production}". Must be one of: ${PRODUCTIONS.join(', ')}`
     );
+  }
+
+  if (typeof str !== 'string') {
+    return { valid: false, production, input: str, reason: 'Input must be a string' };
   }
 
   const validators = { name: src_name, ncName, qName, nmToken, nmTokens };
@@ -63779,6 +63811,7 @@ const sanitize = (str, production = 'name', { replacement = '_', asciiOnly = fal
 
   return result || replacement;
 };
+
 ;// CONCATENATED MODULE: ./node_modules/fast-xml-builder/src/orderedJs2Xml.js
 
 
