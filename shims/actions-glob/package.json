@@ -1,11 +1,11 @@
 {
   "name": "@actions/glob",
-  "version": "0.5.1-glob.14",
+  "version": "0.5.1-glob.15",
   "private": true,
-  "description": "Stands in for @actions/glob under @actions/cache, on glob v14.",
+  "description": "Stands in for @actions/glob under @actions/cache, on glob v15.",
   "license": "MIT",
   "main": "index.js",
   "dependencies": {
-    "glob": "^14.0.3"
+    "glob": "^15.0.5"
   }
 }
