@@ -1,6 +1,6 @@
 {
   "name": "unity-setup",
-  "version": "3.0.9",
+  "version": "3.0.10",
   "description": "A GitHub action for setting up the Unity Game Engine for CI/CD workflows.",
   "author": "buildalon",
   "license": "MIT",
@@ -36,17 +36,17 @@
     "@actions/glob": "$@actions/glob"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "@types/semver": "^7.8.0",
     "esbuild": "^0.28.2",
     "shx": "^0.4.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "scripts": {
     "build": "npm run clean && npm run bundle",
     "bundle": "tsc --noEmit && node scripts/bundle.cjs",
     "watch": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js --sourcemap --log-level=warning --watch",
-    "clean": "npm install && npm update && shx rm -rf dist/ out/ node_modules/ && npm ci",
+    "clean": "npm install && shx rm -rf dist/ out/ node_modules/ && npm ci",
     "typecheck": "tsc --noEmit"
   }
 }

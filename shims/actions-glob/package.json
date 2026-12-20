@@ -6,6 +6,6 @@
   "license": "MIT",
   "main": "index.js",
   "dependencies": {
-    "glob": "^15.0.5"
+    "glob": "^15.0.9"
   }
 }
