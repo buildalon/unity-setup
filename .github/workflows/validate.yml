@@ -6,7 +6,7 @@ on:
     branches: [main]
   pull_request:
     branches: ['*']
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch: # Allows you to run this workflow manually from the Actions tab
     inputs:
       editors:
@@ -56,7 +56,7 @@ jobs:
       actions: read
       checks: write
     uses: RageAgainstThePixel/workflows/.github/workflows/unity-row-checks.yml@main
-  # the one required check: passes when every job passed, or was skipped for a draft or a docs-only change
+  # the one required check: passes when every job passed, or was skipped for a docs-only change; drafts with code changes fail it
   validate-result:
     needs: [changes, setup, validate]
     if: always()
@@ -67,12 +67,14 @@ jobs:
       - name: Check results
         shell: bash
         env:
+          CODE: ${{ needs.changes.outputs.code }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "results: ${RESULTS}"
+          echo "code: ${CODE} results: ${RESULTS}"
           for result in ${RESULTS}; do
             case "${result}" in
-              success|skipped) ;;
+              success) ;;
+              skipped) [ "${CODE}" = false ] || exit 1 ;;
               *) exit 1 ;;
             esac
           done
